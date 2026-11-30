@@ -1412,6 +1412,7 @@ dependencies = [
  "clap",
  "grass",
  "image",
+ "libwebp-sys",
  "lol_html",
  "math-core",
  "minijinja",

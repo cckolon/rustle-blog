@@ -86,7 +86,8 @@ fn site() -> PathBuf {
          ```python\nprint(\"{{ not a variable }}\")\n```\n\n\
          ![A picture](/assets/pic.png)\nCaption text.\n{.caption}\n\n\
          {{ partial(\"figure.html\", src=\"/assets/pic.png\", caption=\"A *fine* figure\") }}\n\n\
-         <div class=\"raw\"><b>inline html</b></div>\n",
+         <div class=\"raw\"><b>inline html</b></div>\n\n\
+         ![Spinning](https://example.com/assets/spin.gif)\n",
     );
     write(
         &root,
@@ -111,6 +112,23 @@ fn site() -> PathBuf {
     let image = image::RgbImage::from_fn(400, 200, |x, y| image::Rgb([x as u8, y as u8, 128]));
     fs::create_dir_all(root.join("assets")).unwrap();
     image.save(root.join("assets/pic.png")).unwrap();
+
+    // A two-frame animated GIF.
+    let frames = [[255u8, 0, 0, 255], [0, 0, 255, 255]].map(|color| {
+        image::Frame::from_parts(
+            image::RgbaImage::from_pixel(64, 32, image::Rgba(color)),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(200, 1),
+        )
+    });
+    let gif = fs::File::create(root.join("assets/spin.gif")).unwrap();
+    let mut encoder = image::codecs::gif::GifEncoder::new(gif);
+    encoder
+        .set_repeat(image::codecs::gif::Repeat::Infinite)
+        .unwrap();
+    encoder.encode_frames(frames).unwrap();
+    drop(encoder);
     root
 }
 
@@ -183,6 +201,18 @@ fn builds_a_site() {
         "original is still published"
     );
 
+    // Animated GIFs become animated WebPs, also when addressed by absolute URL.
+    assert!(
+        post.contains(
+            "<img src=\"/assets/spin.64w.webp\" alt=\"Spinning\" width=\"64\" height=\"32\""
+        ),
+        "{post}"
+    );
+    let animation = fs::read(out.join("assets/spin.64w.webp")).unwrap();
+    let chunks = |tag: &[u8]| animation.windows(4).filter(|w| *w == tag).count();
+    assert_eq!(chunks(b"ANIM"), 1, "has an animation header");
+    assert_eq!(chunks(b"ANMF"), 2, "has both frames");
+
     // Pagination: newest first, two per page, excerpts.
     let page1 = read(&out, "blog/index.html");
     let page2 = read(&out, "blog/page/2/index.html");
@@ -229,7 +259,7 @@ fn builds_a_site() {
     assert!(!sitemap.contains("/blog/page/2/"), "{sitemap}");
 
     assert!(
-        stdout.contains("2 image variants, 2 newly encoded"),
+        stdout.contains("3 image variants, 3 newly encoded"),
         "{stdout}"
     );
 

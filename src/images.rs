@@ -30,11 +30,15 @@ struct Job {
     source: PathBuf,
     width: u32,
     height: u32,
+    /// Encode every frame (GIF sources) rather than a still image.
+    animated: bool,
 }
 
 pub struct Images {
     config: config::Images,
     source_root: PathBuf,
+    /// The site's own absolute URL; images addressed through it are local.
+    site_url: String,
     info: Mutex<HashMap<PathBuf, Option<Info>>>,
     /// Output path (relative to the site root) -> what to generate there.
     jobs: Mutex<BTreeMap<String, Job>>,
@@ -47,10 +51,11 @@ pub struct Stats {
 }
 
 impl Images {
-    pub fn new(config: &config::Images, source_root: &Path) -> Images {
+    pub fn new(config: &config::Images, source_root: &Path, site_url: &str) -> Images {
         Images {
             config: config.clone(),
             source_root: source_root.to_path_buf(),
+            site_url: site_url.trim_end_matches('/').to_string(),
             info: Mutex::new(HashMap::new()),
             jobs: Mutex::new(BTreeMap::new()),
         }
@@ -121,11 +126,17 @@ impl Images {
     }
 
     fn plan(&self, src: &str, page_url: &str) -> Option<Plan> {
+        // `https://example.com/assets/a.png` on example.com is a local file.
+        let src = match src.trim().strip_prefix(&self.site_url) {
+            Some(path) if !self.site_url.is_empty() && path.starts_with('/') => path,
+            _ => src,
+        };
         let rel = resolve_local(src, page_url)?;
         let ext = Path::new(&rel).extension()?.to_str()?.to_ascii_lowercase();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
             return None;
         }
+        let animated = ext == "gif";
         let path = self.source_root.join(&rel);
         let info = self.info(&path)?;
 
@@ -140,7 +151,22 @@ impl Images {
 
         let mut srcset = Vec::new();
         let mut jobs = self.jobs.lock().unwrap();
-        for width in plan_widths(info.width, &self.config.widths) {
+        let widths = if animated {
+            // Animations are converted once, at their own size (capped at the
+            // largest configured width): encoding every frame at several
+            // widths costs far more than it saves.
+            let max = self
+                .config
+                .widths
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(info.width);
+            vec![info.width.min(max)]
+        } else {
+            plan_widths(info.width, &self.config.widths)
+        };
+        for width in widths {
             // A full-size WebP source is used as is rather than re-encoded.
             if width == info.width && ext == "webp" {
                 srcset.push((format!("/{rel}"), width));
@@ -158,6 +184,7 @@ impl Images {
                 source: path.clone(),
                 width,
                 height,
+                animated,
             });
             srcset.push((format!("/{out}"), width));
         }
@@ -201,18 +228,27 @@ impl Images {
                 let mut decoded: Option<DynamicImage> = None;
                 let mut encoded = 0;
                 for (out, job) in variants {
-                    let cached =
-                        cache_dir.join(format!("{}-{}w-q{}.webp", &hash[..32], job.width, quality));
+                    let kind = if job.animated { "-anim" } else { "" };
+                    let cached = cache_dir.join(format!(
+                        "{}-{}w-q{}{kind}.webp",
+                        &hash[..32],
+                        job.width,
+                        quality
+                    ));
                     if !cached.exists() {
-                        if decoded.is_none() {
-                            decoded = Some(
-                                decode(&bytes)
-                                    .with_context(|| format!("decoding {}", source.display()))?,
-                            );
-                        }
-                        let data =
+                        let data = if job.animated {
+                            encode_animation(&bytes, job.width, job.height, quality)
+                                .with_context(|| format!("converting {}", source.display()))?
+                        } else {
+                            if decoded.is_none() {
+                                decoded =
+                                    Some(decode(&bytes).with_context(|| {
+                                        format!("decoding {}", source.display())
+                                    })?);
+                            }
                             encode(decoded.as_ref().unwrap(), job.width, job.height, quality)
-                                .with_context(|| format!("encoding {}", source.display()))?;
+                                .with_context(|| format!("encoding {}", source.display()))?
+                        };
                         // Write-then-rename so an interrupted build cannot
                         // leave a truncated file in the cache.
                         let tmp = cached.with_extension(format!("tmp{}", std::process::id()));
@@ -361,6 +397,115 @@ fn encode(image: &DynamicImage, width: u32, height: u32, quality: f32) -> Result
         return Err(anyhow!("WebP encoder produced no output"));
     }
     Ok(memory.to_vec())
+}
+
+/// Owns a libwebp animation encoder and frees it on drop.
+struct AnimEncoder(*mut libwebp_sys::WebPAnimEncoder);
+
+impl Drop for AnimEncoder {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from WebPAnimEncoderNew and is freed once.
+        unsafe { libwebp_sys::WebPAnimEncoderDelete(self.0) }
+    }
+}
+
+/// Converts an animated GIF to an animated WebP, one frame at a time so that
+/// long animations are never held in memory uncompressed.
+fn encode_animation(bytes: &[u8], width: u32, height: u32, quality: f32) -> Result<Vec<u8>> {
+    use image::AnimationDecoder;
+    use libwebp_sys as sys;
+
+    let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))?;
+    let mut config = sys::WebPConfig::new().map_err(|_| anyhow!("WebP config init failed"))?;
+    config.quality = quality;
+    // SAFETY: the options struct is plain data that the Init call fills in
+    // completely (checked below) before it is read.
+    let abi = sys::WebPGetMuxABIVersion();
+    let mut options = unsafe {
+        let mut options = std::mem::MaybeUninit::<sys::WebPAnimEncoderOptions>::uninit();
+        if sys::WebPAnimEncoderOptionsInitInternal(options.as_mut_ptr(), abi) == 0 {
+            return Err(anyhow!("WebP options init failed"));
+        }
+        options.assume_init()
+    };
+    // Let the encoder pick lossy or lossless per frame: screen recordings
+    // and plots are often smaller (and sharper) lossless.
+    options.allow_mixed = 1;
+
+    // SAFETY: `options` is initialised; the result is checked for null.
+    let encoder =
+        unsafe { sys::WebPAnimEncoderNewInternal(width as i32, height as i32, &options, abi) };
+    if encoder.is_null() {
+        return Err(anyhow!("could not create a WebP animation encoder"));
+    }
+    let encoder = AnimEncoder(encoder);
+
+    let mut timestamp_ms: i32 = 0;
+    let mut frames = 0;
+    for frame in decoder.into_frames() {
+        let frame = frame?;
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let mut delay = numer.checked_div(denom).unwrap_or(0);
+        // Browsers play GIF frames with a delay of 10ms or less at 100ms.
+        if delay <= 10 {
+            delay = 100;
+        }
+        let mut buffer = frame.into_buffer();
+        if buffer.width() != width || buffer.height() != height {
+            buffer = image::imageops::resize(
+                &buffer,
+                width,
+                height,
+                image::imageops::FilterType::Lanczos3,
+            );
+        }
+        let mut picture =
+            sys::WebPPicture::new().map_err(|_| anyhow!("WebP picture init failed"))?;
+        picture.use_argb = 1;
+        picture.width = width as i32;
+        picture.height = height as i32;
+        // SAFETY: `buffer` holds width * height RGBA pixels with a stride of
+        // width * 4 bytes. The import copies them into `picture`, which the
+        // encoder reads during the Add call only, and which is freed below.
+        let ok = unsafe {
+            let ok = sys::WebPPictureImportRGBA(&mut picture, buffer.as_ptr(), width as i32 * 4)
+                != 0
+                && sys::WebPAnimEncoderAdd(encoder.0, &mut picture, timestamp_ms, &config) != 0;
+            sys::WebPPictureFree(&mut picture);
+            ok
+        };
+        if !ok {
+            return Err(anyhow!("WebP encoder rejected frame {frames}"));
+        }
+        timestamp_ms = timestamp_ms.saturating_add(delay as i32);
+        frames += 1;
+    }
+    if frames == 0 {
+        return Err(anyhow!("the GIF has no frames"));
+    }
+
+    let mut data = sys::WebPData {
+        bytes: std::ptr::null(),
+        size: 0,
+    };
+    // SAFETY: a null picture marks the end of the animation; `data` is
+    // filled by Assemble, copied, and then released with WebPDataClear.
+    unsafe {
+        let ok = sys::WebPAnimEncoderAdd(
+            encoder.0,
+            std::ptr::null_mut(),
+            timestamp_ms,
+            std::ptr::null(),
+        ) != 0
+            && sys::WebPAnimEncoderAssemble(encoder.0, &mut data) != 0;
+        if !ok || data.bytes.is_null() {
+            sys::WebPDataClear(&mut data);
+            return Err(anyhow!("could not assemble the WebP animation"));
+        }
+        let out = std::slice::from_raw_parts(data.bytes, data.size).to_vec();
+        sys::WebPDataClear(&mut data);
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

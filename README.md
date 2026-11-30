@@ -186,7 +186,7 @@ URL, the rest at `<url>/page/N/`.
 ## Images
 
 Every `<img>` in the final HTML (from Markdown, inline HTML or templates)
-that points at a local PNG, JPEG or WebP file is optimized:
+that points at a local PNG, JPEG, WebP or GIF file is optimized:
 
 - WebP variants are generated at each configured width smaller than the
   image, plus the image's own width (capped at the largest configured width).
@@ -195,8 +195,12 @@ that points at a local PNG, JPEG or WebP file is optimized:
 - The tag gets `srcset` and `sizes`, `width` and `height` (if it has
   neither), and `loading="lazy"` (unless it sets `loading` or `fetchpriority`).
 - A WebP source is used as is for its own width instead of being re-encoded.
+- GIFs are converted to animated WebP at their own size, keeping frame
+  timing and looping.
+- An image addressed through the site's own URL (`url` in `rustle.toml`) is
+  treated as the local file it is.
 
-Left alone: remote images, SVGs, GIFs, animated WebPs, images inside
+Left alone: remote images, SVGs, animated WebPs, images inside
 `<picture>`, images that already have `srcset`, and images marked with a
 `data-no-optimize` attribute. Originals are always copied to the output too,
 so links and `og:image` tags pointing at them keep working.
