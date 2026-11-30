@@ -292,16 +292,17 @@ small site with the binary and checks the output.
 
 ## Releasing
 
-Bump `version` in `Cargo.toml`, then tag the commit and push the tag:
+In the repository's **Actions** tab, choose **Release**, click **Run
+workflow**, and pick `patch`, `minor` or `major`. The workflow:
 
-```bash
-git tag v0.1.0
-```
+1. increases the version in `Cargo.toml` and `Cargo.lock`;
+2. runs the tests and builds a static Linux binary
+   (`rustle-x86_64-unknown-linux-musl.tar.gz`);
+3. commits the version change to `main`, tags it `vX.Y.Z`, and publishes a
+   GitHub Release with the binary attached.
 
-```bash
-git push origin v0.1.0
-```
+Nothing is pushed unless the tests and the build succeed. If the version in
+`Cargo.toml` has never been released, that version is released as is and the
+bump is skipped; this is how the first release (`v0.1.0`) is made.
 
-The release workflow builds a static Linux binary
-(`rustle-x86_64-unknown-linux-musl.tar.gz`) and attaches it to a GitHub
-Release, which is where the site's deploy workflow downloads rustle from.
+The site's deploy workflow downloads rustle from these releases.
