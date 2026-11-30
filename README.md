@@ -306,3 +306,7 @@ Nothing is pushed unless the tests and the build succeed. If the version in
 bump is skipped; this is how the first release (`v0.1.0`) is made.
 
 The site's deploy workflow downloads rustle from these releases.
+
+## License
+
+[MIT](LICENSE)
