@@ -3,6 +3,7 @@ name = "rustle-blog"
 version = "0.1.0"
 edition = "2024"
 description = "A small static site generator for blogs"
+license = "MIT"
 
 [[bin]]
 name = "rustle"
