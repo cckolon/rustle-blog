@@ -12,7 +12,7 @@ site needs, natively and in one binary:
 - Syntax highlighting
 - Sass
 - Image optimization: responsive WebP variants with `srcset`
-- Atom feed, sitemap, and a live-reloading dev server
+- Atom feed, sitemap, and a dev server that rebuilds on change
 
 ## Usage
 
@@ -31,7 +31,7 @@ rustle serve
 | Command | What it does |
 | --- | --- |
 | `rustle build` | Builds the site into `_site/`. |
-| `rustle serve` | Builds, serves on `http://127.0.0.1:4000`, rebuilds and reloads the browser on change. |
+| `rustle serve` | Builds, serves on `http://127.0.0.1:4000`, rebuilds on change (refresh the browser to see it). |
 | `rustle clean` | Deletes the output directory and the build cache. |
 | `rustle themes` | Lists the built-in syntax highlighting themes. |
 

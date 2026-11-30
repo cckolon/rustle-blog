@@ -25,8 +25,6 @@ pub struct BuildOptions {
     /// Exposed to templates as `site.environment`.
     pub environment: String,
     pub future: bool,
-    /// Inject the dev server's reload script into HTML pages.
-    pub live_reload: bool,
 }
 
 pub struct Report {
@@ -38,15 +36,6 @@ pub struct Report {
     pub removed: usize,
     pub elapsed: Duration,
     pub warnings: Vec<String>,
-}
-
-pub const RELOAD_PATH: &str = "/__rustle/version";
-
-fn reload_script() -> String {
-    format!(
-        "<script>(()=>{{let v;setInterval(async()=>{{try{{const r=await fetch('{RELOAD_PATH}');\
-         const t=await r.text();if(v&&v!==t)location.reload();v=t}}catch(e){{}}}},700)}})()</script>"
-    )
 }
 
 fn to_template<T: serde::Serialize>(value: T) -> TemplateValue {
@@ -470,13 +459,6 @@ pub fn build(options: &BuildOptions) -> Result<Report> {
         let is_html = page.output.ends_with(".html");
         if is_html {
             html = images.rewrite_html(&html, &page.url)?;
-            if options.live_reload {
-                let script = reload_script();
-                match html.rfind("</body>") {
-                    Some(at) => html.insert_str(at, &script),
-                    None => html.push_str(&script),
-                }
-            }
         }
         item.in_sitemap &=
             is_html && page.flag("sitemap") != Some(false) && !page.output.ends_with("404.html");

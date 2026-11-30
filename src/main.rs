@@ -73,20 +73,19 @@ enum Command {
     Themes,
 }
 
-fn options(common: Common, default_env: &str, live_reload: bool) -> BuildOptions {
+fn options(common: Common, default_env: &str) -> BuildOptions {
     BuildOptions {
         source: common.source,
         output: common.output,
         environment: common.env.unwrap_or_else(|| default_env.to_string()),
         future: common.future,
-        live_reload,
     }
 }
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Build { common } => {
-            let report = build::build(&options(common, "production", false))?;
+            let report = build::build(&options(common, "production"))?;
             for warning in &report.warnings {
                 eprintln!("warning: {warning}");
             }
@@ -103,7 +102,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve { common, host, port } => {
-            serve::serve(options(common, "development", true), &host, port)
+            serve::serve(options(common, "development"), &host, port)
         }
         Command::Clean { source, output } => {
             let source = source.canonicalize()?;

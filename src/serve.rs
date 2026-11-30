@@ -1,10 +1,8 @@
 //! Development server: serves the output directory and rebuilds when the
-//! source changes. Pages poll a version endpoint and reload after a rebuild.
+//! source changes. Refresh the browser to see a rebuild.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -12,7 +10,7 @@ use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, new_debouncer};
 use tiny_http::{Header, Response, Server};
 
-use crate::build::{self, BuildOptions, RELOAD_PATH};
+use crate::build::{self, BuildOptions};
 use crate::config::CACHE_DIR;
 
 fn content_type(path: &Path) -> &'static str {
@@ -106,8 +104,6 @@ pub fn serve(options: BuildOptions, host: &str, port: u16) -> Result<()> {
     let out_dir = first?.output;
     let source = options.source.canonicalize()?;
 
-    let version = Arc::new(AtomicU64::new(1));
-    let watcher_version = version.clone();
     let watched_out = out_dir.clone();
     let watched_source = source.clone();
     let mut debouncer = new_debouncer(
@@ -126,7 +122,6 @@ pub fn serve(options: BuildOptions, host: &str, port: u16) -> Result<()> {
             };
             if relevant {
                 report(&build::build(&options));
-                watcher_version.fetch_add(1, Ordering::SeqCst);
             }
         },
     )
@@ -144,11 +139,7 @@ pub fn serve(options: BuildOptions, host: &str, port: u16) -> Result<()> {
 
     for request in server.incoming_requests() {
         let url = request.url().to_string();
-        let response = if url.starts_with(RELOAD_PATH) {
-            Response::from_string(version.load(Ordering::SeqCst).to_string())
-                .with_header(header("Cache-Control", "no-store"))
-                .boxed()
-        } else {
+        let response = {
             match resolve(&out_dir, &url) {
                 Some(file) => match fs::read(&file) {
                     Ok(bytes) => Response::from_data(bytes)
