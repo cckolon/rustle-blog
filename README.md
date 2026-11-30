@@ -261,6 +261,30 @@ Other top-level keys are passed through to templates as `site.<key>`.
 The feed and sitemap are skipped if the site provides its own file at the
 same path. A page can opt out of the sitemap with `sitemap: false`.
 
+## GitHub Actions
+
+This repository is also a GitHub Action that installs rustle and builds a
+site. Reference it by release tag; the tag picks the rustle version.
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: cckolon/rustle-blog@v0.1.1
+  # ...then publish the output directory with your host's own action.
+```
+
+It downloads the release binary and checks its checksum, restores the image
+cache (`.rustle-cache/`) from the previous run, and runs `rustle build`.
+Runners must be x86_64 Linux.
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `version` | the referenced tag | rustle release to use, e.g. `v0.1.1`. |
+| `source` | `.` | Site source directory. |
+| `output` | from `rustle.toml` | Output directory. |
+| `environment` | `production` | Value of `site.environment`. |
+| `cache` | `true` | Cache encoded images between runs. |
+
 ## Coming from Jekyll
 
 rustle keeps Jekyll's directory names and URL scheme but is not a drop-in

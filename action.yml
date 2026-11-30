@@ -1,0 +1,68 @@
+name: Build with rustle
+description: Install rustle and build a static site with it, caching optimized images between runs.
+author: Carl Kolon
+
+inputs:
+  version:
+    description: >-
+      rustle release to use, such as v0.1.1. Defaults to the tag this action
+      is referenced with, or the latest release if it is referenced by a
+      branch or commit.
+    default: ""
+  source:
+    description: Site source directory (the one containing rustle.toml).
+    default: "."
+  output:
+    description: Output directory. Defaults to the `output` setting in rustle.toml (normally _site).
+    default: ""
+  environment:
+    description: Value of `site.environment` in templates.
+    default: production
+  cache:
+    description: Cache encoded images between runs ("true" or "false").
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install rustle
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # With no explicit version, use the tag the action was referenced
+        # with. Its checkout directory is named after that ref.
+        version="$VERSION"
+        if [ -z "$version" ]; then
+          ref="$(basename "$ACTION_PATH")"
+          case "$ref" in
+            v[0-9]*.[0-9]*.[0-9]*) version="$ref" ;;
+          esac
+        fi
+        "$ACTION_PATH/.github/scripts/install-rustle.sh" "$version" "$RUNNER_TEMP/rustle-bin"
+        echo "$RUNNER_TEMP/rustle-bin" >> "$GITHUB_PATH"
+
+    # Encoded images are stored by content, so only new or changed images
+    # are encoded on each run. A new cache entry is saved every run so that
+    # it keeps up with the site.
+    - name: Restore the image cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.source }}/.rustle-cache
+        key: rustle-cache-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: rustle-cache-
+
+    - name: Build the site
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        OUTPUT: ${{ inputs.output }}
+        RUSTLE_ENV: ${{ inputs.environment }}
+      run: |
+        args=(build --source "$SOURCE")
+        if [ -n "$OUTPUT" ]; then
+          args+=(--output "$OUTPUT")
+        fi
+        rustle "${args[@]}"
