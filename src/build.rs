@@ -363,7 +363,7 @@ pub fn build(options: &BuildOptions) -> Result<Report> {
         env: templates::environment(&config, &source, markdown.clone()),
         markdown: markdown.clone(),
     };
-    let images = Images::new(&config.images, &source, &config.url);
+    let images = Images::new(&config.images, &source);
     let output = Output::new(&out_dir, &cache_dir)?;
 
     let mut site = content::load(

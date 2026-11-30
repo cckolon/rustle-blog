@@ -87,7 +87,7 @@ fn site() -> PathBuf {
          ![A picture](/assets/pic.png)\nCaption text.\n{.caption}\n\n\
          {{ partial(\"figure.html\", src=\"/assets/pic.png\", caption=\"A *fine* figure\") }}\n\n\
          <div class=\"raw\"><b>inline html</b></div>\n\n\
-         ![Spinning](https://example.com/assets/spin.gif)\n",
+         ![Spinning](/assets/spin.gif)\n",
     );
     write(
         &root,
@@ -201,7 +201,7 @@ fn builds_a_site() {
         "original is still published"
     );
 
-    // Animated GIFs become animated WebPs, also when addressed by absolute URL.
+    // Animated GIFs become animated WebPs.
     assert!(
         post.contains(
             "<img src=\"/assets/spin.64w.webp\" alt=\"Spinning\" width=\"64\" height=\"32\""

@@ -37,8 +37,6 @@ struct Job {
 pub struct Images {
     config: config::Images,
     source_root: PathBuf,
-    /// The site's own absolute URL; images addressed through it are local.
-    site_url: String,
     info: Mutex<HashMap<PathBuf, Option<Info>>>,
     /// Output path (relative to the site root) -> what to generate there.
     jobs: Mutex<BTreeMap<String, Job>>,
@@ -51,11 +49,10 @@ pub struct Stats {
 }
 
 impl Images {
-    pub fn new(config: &config::Images, source_root: &Path, site_url: &str) -> Images {
+    pub fn new(config: &config::Images, source_root: &Path) -> Images {
         Images {
             config: config.clone(),
             source_root: source_root.to_path_buf(),
-            site_url: site_url.trim_end_matches('/').to_string(),
             info: Mutex::new(HashMap::new()),
             jobs: Mutex::new(BTreeMap::new()),
         }
@@ -126,11 +123,6 @@ impl Images {
     }
 
     fn plan(&self, src: &str, page_url: &str) -> Option<Plan> {
-        // `https://example.com/assets/a.png` on example.com is a local file.
-        let src = match src.trim().strip_prefix(&self.site_url) {
-            Some(path) if !self.site_url.is_empty() && path.starts_with('/') => path,
-            _ => src,
-        };
         let rel = resolve_local(src, page_url)?;
         let ext = Path::new(&rel).extension()?.to_str()?.to_ascii_lowercase();
         if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {

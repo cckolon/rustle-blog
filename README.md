@@ -197,8 +197,6 @@ that points at a local PNG, JPEG, WebP or GIF file is optimized:
 - A WebP source is used as is for its own width instead of being re-encoded.
 - GIFs are converted to animated WebP at their own size, keeping frame
   timing and looping.
-- An image addressed through the site's own URL (`url` in `rustle.toml`) is
-  treated as the local file it is.
 
 Left alone: remote images, SVGs, animated WebPs, images inside
 `<picture>`, images that already have `srcset`, and images marked with a
