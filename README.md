@@ -151,7 +151,8 @@ CommonMark with tables, footnotes, strikethrough and smart punctuation, plus:
 
 - **Math.** `$x^2$` inline and `$$...$$` for display math, rendered to MathML
   by [math-core](https://github.com/tmke8/math-core). Write a literal dollar
-  sign as `\$`. LaTeX that fails to parse produces a build warning.
+  sign as `\$`. LaTeX that fails to parse produces a build warning. Define
+  your own commands under `[math.macros]` in `rustle.toml`.
 - **Code.** Fenced blocks with a language are highlighted with inline styles
   from the configured theme, wrapped in `<div class="highlight"><pre class="highlight">`.
 - **Attributes.** `![alt](pic.png){width=300 .wide}` puts attributes on an
@@ -234,6 +235,10 @@ lazy = true
 [markdown]
 smart_punctuation = true
 heading_ids = true
+
+[math.macros]                # custom LaTeX commands, e.g.
+# RR = "\\mathbb{R}"         #   \RR
+# abs = "\\left|#1\\right|"   #   \abs{x}
 
 [highlight]
 theme = "InspiredGitHub"    # see `rustle themes`, or a path to a .tmTheme file

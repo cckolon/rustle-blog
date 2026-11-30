@@ -38,6 +38,7 @@ pub struct Config {
     pub pagination: Pagination,
     pub images: Images,
     pub markdown: Markdown,
+    pub math: Math,
     pub highlight: Highlight,
     pub sass: Sass,
     pub feed: Feed,
@@ -68,6 +69,7 @@ impl Default for Config {
             pagination: Pagination::default(),
             images: Images::default(),
             markdown: Markdown::default(),
+            math: Math::default(),
             highlight: Highlight::default(),
             sass: Sass::default(),
             feed: Feed::default(),
@@ -139,6 +141,14 @@ impl Default for Markdown {
             heading_ids: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Math {
+    /// Custom LaTeX commands: name (without the backslash) to definition,
+    /// with `#1`, `#2`, ... for arguments.
+    pub macros: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

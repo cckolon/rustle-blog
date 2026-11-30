@@ -19,6 +19,8 @@ use syntect::util::LinesWithEndings;
 
 use crate::config::Config;
 
+const BUILTIN_MACROS: &[(&str, &str)] = &[("substack", r"\begin{subarray}{c}#1\end{subarray}")];
+
 pub struct Markdown {
     options: Options,
     heading_ids: bool,
@@ -43,8 +45,21 @@ impl Markdown {
             annotation: true,
             ..MathCoreConfig::default()
         };
-        let math = LatexToMathML::new(math_config, Vec::new())
-            .map_err(|e| anyhow!("initialising math renderer: {:?}", e.0))?;
+        // Commands the renderer lacks, defined the way amsmath defines them.
+        // Macros from the configuration take precedence.
+        let mut macros: std::collections::BTreeMap<String, String> = BUILTIN_MACROS
+            .iter()
+            .map(|(name, definition)| (name.to_string(), definition.to_string()))
+            .collect();
+        for (name, definition) in &config.math.macros {
+            macros.insert(
+                name.trim_start_matches('\\').to_string(),
+                definition.clone(),
+            );
+        }
+        let math = LatexToMathML::new(math_config, macros.into_iter().collect()).map_err(
+            |(error, _, name)| anyhow!("invalid definition for LaTeX macro `{name}`: {error:?}"),
+        )?;
         Ok(Markdown {
             options,
             heading_ids: config.markdown.heading_ids,
@@ -675,6 +690,30 @@ mod tests {
         assert!(html.contains("<math"), "{html}");
         assert!(html.contains("display=\"block\""), "{html}");
         assert!(!html.contains('$'), "{html}");
+    }
+
+    #[test]
+    fn math_macros() {
+        // Built in.
+        let html = md().render(r"$$\underbrace{x}_{\substack{\text{one}\\\text{two}}}$$");
+        assert!(
+            html.contains("<mtable") && !html.contains("math-error"),
+            "{html}"
+        );
+
+        // From the configuration.
+        assert!(md().render(r"$\half$").contains("math-error"));
+        let mut config = Config::default();
+        config
+            .math
+            .macros
+            .insert("half".into(), r"\frac{1}{2}".into());
+        let custom = Markdown::new(&config, Path::new(".")).unwrap();
+        let html = custom.render(r"$\half$");
+        assert!(
+            html.contains("<mfrac>") && !html.contains("math-error"),
+            "{html}"
+        );
     }
 
     #[test]
