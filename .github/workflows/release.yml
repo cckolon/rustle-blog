@@ -1,0 +1,47 @@
+name: Release
+
+# Pushing a tag like v0.1.0 builds a static Linux binary and publishes it
+# as a GitHub Release. The site's deploy workflow downloads it from there.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+      - name: Install the musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "$TARGET"
+      - run: cargo test --locked
+      # musl makes the binary fully static, so it runs on any Linux
+      # machine regardless of its C library version.
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Package
+        run: |
+          archive="rustle-$TARGET.tar.gz"
+          tar -czf "$archive" -C "target/$TARGET/release" rustle
+          sha256sum "$archive" > "$archive.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "rustle-$TARGET.tar.gz" "rustle-$TARGET.tar.gz.sha256" \
+            --title "$GITHUB_REF_NAME" --generate-notes

@@ -289,3 +289,19 @@ cargo test
 
 Unit tests live next to the code; `tests/build_site.rs` builds a complete
 small site with the binary and checks the output.
+
+## Releasing
+
+Bump `version` in `Cargo.toml`, then tag the commit and push the tag:
+
+```bash
+git tag v0.1.0
+```
+
+```bash
+git push origin v0.1.0
+```
+
+The release workflow builds a static Linux binary
+(`rustle-x86_64-unknown-linux-musl.tar.gz`) and attaches it to a GitHub
+Release, which is where the site's deploy workflow downloads rustle from.
