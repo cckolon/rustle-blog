@@ -39,6 +39,18 @@ pub fn environment(
     // Use the `escape` filter for untrusted values.
     env.set_auto_escape_callback(|_| minijinja::AutoEscape::None);
     env.set_undefined_behavior(UndefinedBehavior::Chainable);
+    // Block tags on their own line leave no blank line behind. Besides tidier
+    // output, this keeps HTML from includes in one piece inside Markdown.
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            // An include's final newline stands in for the one trimmed
+            // after the `{% include %}` tag.
+            .keep_trailing_newline(true)
+            .build()
+            .expect("default delimiters are valid"),
+    );
 
     let dirs: Vec<PathBuf> = vec![
         source.join(&config.layouts_dir),

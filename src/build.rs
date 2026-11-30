@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::config::{CACHE_DIR, Config};
 use crate::content::{self, LoadOptions, Page, Site, url_to_output};
 use crate::images::Images;
-use crate::markdown::{Markdown, escape_text, protect_code_fences};
+use crate::markdown::{Markdown, escape_text, protect_code_fences, restore_code_fences};
 use crate::output::Output;
 use crate::templates;
 
@@ -81,10 +81,10 @@ impl Builder<'_> {
         site: &TemplateValue,
         paginator: Option<&Value>,
     ) -> Result<()> {
-        let source = if page.is_markdown {
+        let (source, code) = if page.is_markdown {
             protect_code_fences(&page.body)
         } else {
-            page.body.clone()
+            (page.body.clone(), Vec::new())
         };
         let ctx = context! {
             page => to_template(page.to_value()),
@@ -95,6 +95,7 @@ impl Builder<'_> {
             .env
             .render_named_str(&page.source, &source, ctx)
             .map_err(|e| anyhow!("{}", templates::describe(&e)))?;
+        let templated = restore_code_fences(&templated, &code);
 
         if !page.is_markdown {
             page.content = templated;

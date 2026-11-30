@@ -38,7 +38,12 @@ impl Markdown {
         if config.markdown.smart_punctuation {
             options |= Options::ENABLE_SMART_PUNCTUATION;
         }
-        let math = LatexToMathML::new(MathCoreConfig::default(), Vec::new())
+        // Keep the LaTeX source as an annotation, for copy/paste and tooling.
+        let math_config = MathCoreConfig {
+            annotation: true,
+            ..MathCoreConfig::default()
+        };
+        let math = LatexToMathML::new(math_config, Vec::new())
             .map_err(|e| anyhow!("initialising math renderer: {:?}", e.0))?;
         Ok(Markdown {
             options,
@@ -85,6 +90,7 @@ impl Markdown {
         // numbered in order of first reference.
         let mut footnote_order: Vec<String> = Vec::new();
         let mut footnote_defs: HashMap<String, Vec<Event<'a>>> = HashMap::new();
+        let mut footnote_refs: HashMap<String, usize> = HashMap::new();
         let mut used_ids: HashSet<String> = HashSet::new();
 
         let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
@@ -113,22 +119,24 @@ impl Markdown {
                 }
                 Event::FootnoteReference(name) => {
                     let name = name.to_string();
-                    let (number, first) = match footnote_order.iter().position(|n| *n == name) {
-                        Some(i) => (i + 1, false),
+                    let number = match footnote_order.iter().position(|n| *n == name) {
+                        Some(i) => i + 1,
                         None => {
                             footnote_order.push(name.clone());
-                            (footnote_order.len(), true)
+                            footnote_order.len()
                         }
                     };
+                    let count = footnote_refs.entry(name.clone()).or_insert(0usize);
+                    *count += 1;
                     let id = escape_attr(&name);
-                    let id_attr = if first {
-                        format!(" id=\"fnref:{id}\"")
+                    let ref_id = if *count == 1 {
+                        format!("fnref:{id}")
                     } else {
-                        String::new()
+                        format!("fnref:{id}:{count}")
                     };
                     out.push(Event::InlineHtml(
                         format!(
-                            "<sup{id_attr}><a href=\"#fn:{id}\" class=\"footnote\" \
+                            "<sup id=\"{ref_id}\"><a href=\"#fn:{id}\" class=\"footnote\" \
                              rel=\"footnote\">{number}</a></sup>"
                         )
                         .into(),
@@ -246,22 +254,44 @@ impl Markdown {
                 Event::End(TagEnd::Paragraph) => {
                     // A paragraph whose last line is `{.class}` gets those
                     // attributes on its `<p>` tag.
-                    if let Some(attrs) = take_trailing_attrs(&mut out) {
-                        if let Some(start) = out
+                    if let Some(attrs) = take_trailing_attrs(&mut out)
+                        && let Some(start) = out
                             .iter()
                             .rposition(|e| matches!(e, Event::Start(Tag::Paragraph)))
-                        {
-                            if start + 1 == out.len() {
-                                // Nothing but the attribute list: drop the paragraph.
-                                out.pop();
-                                continue;
-                            }
-                            out[start] = Event::Html(format!("<p{attrs}>").into());
-                            out.push(Event::Html("</p>\n".into()));
+                    {
+                        if start + 1 == out.len() {
+                            // Nothing but the attribute list: drop the paragraph.
+                            out.pop();
                             continue;
                         }
+                        out[start] = Event::Html(format!("<p{attrs}>").into());
+                        out.push(Event::Html("</p>\n".into()));
+                        continue;
                     }
                     out.push(Event::End(TagEnd::Paragraph));
+                }
+                Event::Start(Tag::TableHead) => {
+                    // A header row with only empty cells is how a table
+                    // without a header is written; leave it out.
+                    let mut head = Vec::new();
+                    for ev in iter.by_ref() {
+                        if matches!(ev, Event::End(TagEnd::TableHead)) {
+                            break;
+                        }
+                        head.push(ev);
+                    }
+                    let empty = head.iter().all(|ev| match ev {
+                        Event::Start(Tag::TableCell) | Event::End(TagEnd::TableCell) => true,
+                        Event::Text(text) => text.trim().is_empty(),
+                        _ => false,
+                    });
+                    // The (possibly cell-less) head is kept so that the HTML
+                    // renderer still opens the table body.
+                    out.push(Event::Start(Tag::TableHead));
+                    if !empty {
+                        out.extend(self.transform(head));
+                    }
+                    out.push(Event::End(TagEnd::TableHead));
                 }
                 other => out.push(other),
             }
@@ -276,10 +306,21 @@ impl Markdown {
                 out.push(Event::Html(
                     format!("<li id=\"fn:{id}\" role=\"doc-endnote\">\n").into(),
                 ));
-                let backlink = format!(
-                    " <a href=\"#fnref:{id}\" class=\"reversefootnote\" \
-                     role=\"doc-backlink\">&#8617;</a>"
-                );
+                // One backlink per reference to this note.
+                let mut backlink = String::new();
+                for n in 1..=footnote_refs.get(name).copied().unwrap_or(1) {
+                    if n == 1 {
+                        backlink.push_str(&format!(
+                            " <a href=\"#fnref:{id}\" class=\"reversefootnote\" \
+                             role=\"doc-backlink\">&#8617;</a>"
+                        ));
+                    } else {
+                        backlink.push_str(&format!(
+                            " <a href=\"#fnref:{id}:{n}\" class=\"reversefootnote\" \
+                             role=\"doc-backlink\">&#8617;<sup>{n}</sup></a>"
+                        ));
+                    }
+                }
                 let mut body = footnote_defs.remove(name).unwrap_or_default();
                 // Put the backlink inside the final paragraph when there is one.
                 match body.last() {
@@ -528,91 +569,73 @@ fn take_trailing_attrs(out: &mut Vec<Event>) -> Option<String> {
     Some(attrs)
 }
 
-/// Wraps fenced code blocks in `{% raw %}` so that template syntax inside
-/// code samples is left alone when the Markdown source is rendered as a
-/// template. Fences already inside a raw block are not touched.
-pub fn protect_code_fences(source: &str) -> String {
-    let mut out = String::with_capacity(source.len() + 64);
-    let mut in_raw = false;
+const FENCE_MARK: char = '\u{e000}';
+
+/// Replaces the contents of fenced code blocks with placeholders so that
+/// template syntax inside code samples is left alone when the Markdown
+/// source is rendered as a template. Returns the protected source and the
+/// removed contents, to be put back with [`restore_code_fences`].
+pub fn protect_code_fences(source: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(source.len());
+    let mut stash: Vec<String> = Vec::new();
     let mut fence: Option<(char, usize)> = None;
-    let mut wrapped = false;
+    let mut body = String::new();
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim_start();
         let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = marker.map_or(0, |m| trimmed.chars().take_while(|c| *c == m).count());
         match fence {
             None => {
+                out.push_str(line);
                 if run >= 3 && !(marker == Some('`') && trimmed[run..].contains('`')) {
                     fence = marker.map(|m| (m, run));
-                    wrapped = !in_raw;
-                    if wrapped {
-                        // The tag sits on the fence line's info string side so
-                        // that no extra line is added to the document.
-                        out.push_str(line.trim_end_matches(['\n', '\r']));
-                        out.push_str("{% raw %}\n");
-                        continue;
-                    }
-                } else {
-                    update_raw_state(line, &mut in_raw);
                 }
-                out.push_str(line);
             }
             Some((m, len)) => {
-                let closes = marker == Some(m) && run >= len && trimmed[run..].trim().is_empty();
-                if closes {
+                if marker == Some(m) && run >= len && trimmed[run..].trim().is_empty() {
                     fence = None;
-                    if wrapped {
-                        out.push_str("{% endraw %}");
-                    }
-                } else if wrapped && line.contains("endraw") {
-                    // Keep a literal `{% endraw %}` in the sample from closing our block.
-                    out.push_str(&split_endraw(line));
-                    continue;
+                    flush_fence(&mut out, &mut body, &mut stash);
+                    out.push_str(line);
+                } else {
+                    body.push_str(line);
                 }
-                out.push_str(line);
             }
         }
     }
-    if fence.is_some() && wrapped {
-        out.push_str("{% endraw %}");
-    }
-    out
+    flush_fence(&mut out, &mut body, &mut stash);
+    (out, stash)
 }
 
-fn update_raw_state(line: &str, in_raw: &mut bool) {
-    let mut rest = line;
-    while let Some(start) = rest.find("{%") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("%}") else { break };
-        let tag = after[..end].trim_matches(|c: char| c == '-' || c.is_whitespace());
-        match tag {
-            "raw" => *in_raw = true,
-            "endraw" => *in_raw = false,
-            _ => {}
-        }
-        rest = &after[end + 2..];
+fn flush_fence(out: &mut String, body: &mut String, stash: &mut Vec<String>) {
+    if body.is_empty() {
+        return;
     }
+    out.push_str(&format!("{FENCE_MARK}{}{FENCE_MARK}\n", stash.len()));
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    stash.push(std::mem::take(body));
 }
 
-/// Rewrites `{% endraw %}` inside a raw block as an expression that prints it.
-fn split_endraw(line: &str) -> String {
-    let mut out = String::new();
-    let mut rest = line;
-    while let Some(start) = rest.find("{%") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("%}") else { break };
-        let tag = &after[..end];
-        if tag.trim_matches(|c: char| c == '-' || c.is_whitespace()) == "endraw" {
-            out.push_str(&rest[..start]);
-            out.push_str("{% endraw %}{{ \"{%");
-            out.push_str(tag);
-            out.push_str("%}\" }}{% raw %}");
-        } else {
-            out.push_str(&rest[..start + 2 + end + 2]);
-        }
-        rest = &after[end + 2..];
+/// Puts back the code removed by [`protect_code_fences`].
+pub fn restore_code_fences(rendered: &str, stash: &[String]) -> String {
+    if stash.is_empty() {
+        return rendered.to_string();
     }
-    out.push_str(rest);
+    let mut out =
+        String::with_capacity(rendered.len() + stash.iter().map(String::len).sum::<usize>());
+    for line in rendered.split_inclusive('\n') {
+        let code = line
+            .trim()
+            .strip_prefix(FENCE_MARK)
+            .and_then(|rest| rest.strip_suffix(FENCE_MARK))
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| stash.get(index));
+        match code {
+            Some(code) => out.push_str(code),
+            None => out.push_str(line),
+        }
+    }
     out
 }
 
@@ -678,6 +701,15 @@ mod tests {
     }
 
     #[test]
+    fn empty_table_header_is_dropped() {
+        let html = md().render("| | |\n|---|---|\n| a | b |\n");
+        assert!(!html.contains("<th>"), "{html}");
+        assert!(html.contains("<td>a</td>"), "{html}");
+        let html = md().render("| x | y |\n|---|---|\n| a | b |\n");
+        assert!(html.contains("<th>x</th>"), "{html}");
+    }
+
+    #[test]
     fn code_is_highlighted() {
         let html = md().render("```python\ndef f():\n    return 1 < 2\n```\n");
         assert!(html.contains("<code class=\"language-python\">"), "{html}");
@@ -700,15 +732,12 @@ mod tests {
 
     #[test]
     fn fences_are_protected_from_templating() {
-        let src = "a {{ x }}\n```html\n{{ y }}\n{% endraw %}\n```\nb\n";
-        let out = protect_code_fences(src);
-        assert!(
-            out.starts_with("a {{ x }}\n```html{% raw %}\n{{ y }}\n"),
-            "{out}"
-        );
-        assert!(out.ends_with("{% endraw %}```\nb\n"), "{out}");
-        // Already-raw regions are left alone.
-        let src = "{% raw %}\n```\n{{ y }}\n```\n{% endraw %}\n";
-        assert_eq!(protect_code_fences(src), src);
+        let src = "a {{ x }}\n```html\n{{ y }}\n{% endraw %}\n```\nb\n~~~\n  {# z #}\n~~~\n";
+        let (protected, stash) = protect_code_fences(src);
+        assert!(!protected.contains("{{ y }}"), "{protected}");
+        assert!(!protected.contains("{#"), "{protected}");
+        assert!(protected.starts_with("a {{ x }}\n```html\n"), "{protected}");
+        assert_eq!(stash.len(), 2);
+        assert_eq!(restore_code_fences(&protected, &stash), src);
     }
 }
